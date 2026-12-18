@@ -17,6 +17,8 @@ button{min-width:110px;padding:12px;border-radius:24px;border:1px solid #49475e;
 #play{background:#c6b9ff;color:#17112e;border-color:transparent}
 button:hover{filter:brightness(1.15)}
 :focus-visible{outline:2px solid #74ecce;outline-offset:3px}
+a{display:block;width:fit-content;margin:18px auto 0;color:#74ecce;text-underline-offset:3px}
+a:hover{color:#f3f1ff}
 #error{max-width:80vw;white-space:pre-wrap;color:#ffc094}
 </style>
 <main>
@@ -24,6 +26,7 @@ button:hover{filter:brightness(1.15)}
 <canvas width="1200" height="1200" tabindex="0" aria-label="Rotating cube. Drag or use arrow keys to rotate."></canvas>
 <p>Drag to rotate · Space to pause or play</p>
 <button id="play">Pause</button><button id="reset">Reset</button>
+<a href="https://github.com/jdf/alien-cube/blob/main/cube.aln" target="_blank" rel="noopener">View source on GitHub ↗</a>
 <pre id="error" role="alert"></pre>
 </main>
 <script type="module">

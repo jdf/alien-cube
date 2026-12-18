@@ -1,0 +1,111 @@
+;; Thin WebGL 2 and browser host imports.
+(extern-c program "program" ((vs c-str) (fs c-str)) -> i32)
+(extern-c upload "upload" ((data c-ptr) (size i32)) -> i32)
+(extern-c enable "enable" ((cap i32)) -> i32)
+(extern-c uniform2f "uniform2f" ((x f64) (y f64)) -> i32)
+(extern-c clear "clear" ((mask i32)) -> i32)
+(extern-c draw "drawArrays" ((mode i32) (first i32) (count i32)) -> i32)
+(extern-c next-frame "nextFrame" () -> i32)
+(extern-c label "label" ((text c-str)) -> i32)
+
+;; One byte per vertex. The low three bits encode the x,y,z corner.
+(def- corners ()
+  (u8-vec-from-list
+    (list 4 5 7 4 7 6   1 0 2 1 2 3
+          5 1 3 5 3 7   0 4 6 0 6 2
+          6 7 3 6 3 2   0 1 5 0 5 4)))
+
+(def- vertex () -> str
+"#version 300 es
+layout(location=0) in float corner;
+uniform vec2 angles;
+out vec2 uv;
+flat out int face;
+void main(){
+  int k=int(corner);
+  vec3 p=vec3(k&1,(k>>1)&1,(k>>2)&1);
+  face=gl_VertexID/6;
+  uv=face<2?p.xy:(face<4?p.zy:p.xz);
+  if(face==1 || face==2) uv.x=1.-uv.x;
+  if(face==4) uv.y=1.-uv.y;
+  vec2 c=cos(angles), s=sin(angles);
+  mat3 yaw=mat3(c.x,0,-s.x, 0,1,0, s.x,0,c.x);
+  mat3 pitch=mat3(1,0,0, 0,c.y,s.y, 0,-s.y,c.y);
+  vec3 q=pitch*yaw*(2.*p-1.);
+  float w=6.-q.z;
+  gl_Position=vec4(q.xy*2.92,1.25*w-3.,w);
+}")
+
+(def- fragment () -> str
+"#version 300 es
+precision highp float;
+in vec2 uv;
+flat in int face;
+out vec4 pixel;
+const vec3 colors[6]=vec3[6](
+ vec3(.53,.37,.99),vec3(.99,.34,.48),vec3(.09,.78,.77),
+ vec3(.21,.53,1.),vec3(.99,.62,.23),vec3(.85,.36,.91));
+void main(){
+  vec3 base=colors[face];
+  vec2 d=min(uv,1.-uv);
+  float edge=min(d.x,d.y);
+  float aa=max(fwidth(edge),.0001);
+  vec3 col=base*(.72+.32*uv.y)+.17*pow(uv.x*uv.y,2.);
+  vec2 grid=abs(fract(uv*8.+.5)-.5)/max(fwidth(uv*8.),vec2(.001));
+  col+=.08*(1.-smoothstep(0.,1.,min(grid.x,grid.y)));
+  col+=.22*exp(-edge*22.);
+  col=mix(col,vec3(1.),.85*(1.-smoothstep(.005,.005+aa,edge)));
+  // Eight rows of the little pixel visitor, bottom to top.
+  const int rows[8]=int[8](36,66,126,90,255,60,66,0);
+  ivec2 cell=ivec2(floor((uv-.5)*16.+4.));
+  if(all(greaterThanEqual(cell,ivec2(0))) && all(lessThan(cell,ivec2(8)))){
+    if((rows[cell.y] & (1<<cell.x))!=0) col=vec3(.075,.058,.17);
+  }
+  pixel=vec4(col,1.);
+}")
+
+;; State: yaw, pitch, last frame timestamp, playing, dragging.
+(def- render (x y stamp playing dragging) !ffi
+  (ffi-state-set (vec x y stamp playing dragging))
+  (uniform2f x y)
+  (clear 16640)
+  (draw 4 0 36))
+
+(def frame ((now f64)) !ffi
+  (let* ((s (ffi-state-get))
+         (prev (at s 2))
+         (dt (if (or (f64= prev 0.0) (f64> (f64- now prev) 100.0)) 0.0 (f64- now prev))))
+    (if (and (at s 3) (not (at s 4)))
+      (render (f64+ (at s 0) (f64* dt 0.00058))
+              (f64+ (at s 1) (f64* dt 0.00019)) now t nil)
+      0)
+    (if (at s 3) (next-frame) 0)))
+
+(def toggle () !ffi
+  (let ((s (ffi-state-get)))
+    (render (at s 0) (at s 1) 0.0 (not (at s 3)) nil)
+    (if (at s 3) (label "Play") (progn (label "Pause") (next-frame)))))
+
+(def drag ((dx f64) (dy f64) (down i64)) !ffi
+  (let ((s (ffi-state-get)))
+    (render (f64+ (at s 0) (f64* dx 0.009))
+            (f64+ (at s 1) (f64* dy 0.009)) 0.0 (at s 3) (= down 1))))
+
+(def home () !ffi
+  (render -0.64 0.49 0.0 (at (ffi-state-get) 3) nil))
+
+(def mount ((motion i64)) !ffi
+  (program (vertex) (fragment))
+  (let ((p (ffi-alloc-buf 36)))
+    (ffi-write-bytes p 36 (corners))
+    (upload p 36)
+    (ffi-free-buf p 36))
+  (enable 2929)
+  (render -0.64 0.49 0.0 (= motion 1) nil)
+  (if (= motion 1) (next-frame) (label "Play")))
+
+(export-c "mount" mount ((motion i32)) -> i32)
+(export-c "frame" frame ((now f64)) -> i32)
+(export-c "toggle" toggle () -> i32)
+(export-c "drag" drag ((dx f64) (dy f64) (down i32)) -> i32)
+(export-c "home" home () -> i32)
